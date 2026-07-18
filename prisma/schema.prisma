@@ -1,0 +1,278 @@
+// FLIPOINT — Prisma Schema
+// Database: PostgreSQL (untuk deployment di Dokploy)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =========================================================
+// ENUMS
+// =========================================================
+
+enum Gender {
+  LAKI_LAKI
+  PEREMPUAN
+  TIDAK_DISEBUTKAN
+}
+
+enum Species {
+  PENYU
+  PAUS
+  LUMBA_LUMBA
+  TIDAK_TAHU
+}
+
+enum Condition {
+  HIDUP
+  TERLUKA
+  MATI
+}
+
+enum AnimalSize {
+  KECIL
+  SEDANG
+  BESAR
+}
+
+enum ReportStatus {
+  RECEIVED // Report Received
+  AI_VERIFICATION // AI Verification
+  VERIFIED // Verification Success
+  DISPATCHED // Rescue Team Dispatched
+  REWARD_PENDING // Reward Pending
+  COMPLETED // Selesai + poin cair
+  REJECTED // Ditolak (spam/duplikat/palsu)
+}
+
+enum Level {
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+}
+
+enum AdminRole {
+  SUPERADMIN
+  VERIFICATOR
+  VOLUNTEER_COORDINATOR
+}
+
+// =========================================================
+// USERS (Pelapor / Citizen Scientist)
+// =========================================================
+
+model User {
+  id          String   @id @default(cuid())
+  fullName    String
+  whatsapp    String   @unique
+  email       String   @unique
+  origin      String // Asal kota/domisili
+  age         Int
+  gender      Gender
+  passwordHash String
+  points      Int      @default(0)
+  level       Level    @default(BRONZE)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  reports        Report[]
+  quizResults    QuizResult[]
+  missionEntries UserMission[]
+  achievements   UserAchievement[]
+
+  @@map("users")
+}
+
+// =========================================================
+// REPORTS (Laporan satwa terdampar)
+// =========================================================
+
+model Report {
+  id          String       @id @default(cuid())
+  userId      String?
+  user        User?        @relation(fields: [userId], references: [id])
+
+  species     Species
+  condition   Condition?
+  size        AnimalSize?
+  color       String?
+  notes       String?
+
+  latitude    Float?
+  longitude   Float?
+  beachName   String?
+
+  photoUrl    String? // path/URL foto atau base64 disimpan via storage terpisah
+  videoUrl    String?
+
+  aiSpeciesGuess   String?
+  aiConfidence     Float?
+  aiFlaggedSpam    Boolean  @default(false)
+  aiFlaggedDuplicate Boolean @default(false)
+
+  status      ReportStatus @default(RECEIVED)
+  pointsAwarded Int        @default(0)
+
+  assignedVolunteerId String?
+  assignedVolunteer   AdminUser? @relation(fields: [assignedVolunteerId], references: [id])
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  statusHistory ReportStatusHistory[]
+
+  @@index([status])
+  @@index([species])
+  @@map("reports")
+}
+
+model ReportStatusHistory {
+  id        String       @id @default(cuid())
+  reportId  String
+  report    Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  status    ReportStatus
+  note      String?
+  changedAt DateTime     @default(now())
+
+  @@map("report_status_history")
+}
+
+// =========================================================
+// ADMIN / TCEC STAFF
+// =========================================================
+
+model AdminUser {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         AdminRole @default(VERIFICATOR)
+  specialty    String? // mis. "Dokter Hewan", "Pilot Drone"
+  createdAt    DateTime  @default(now())
+
+  assignedReports Report[]
+
+  @@map("admin_users")
+}
+
+// =========================================================
+// LEARN / QUIZ (Media & Information Literacy)
+// =========================================================
+
+model LearnArticle {
+  id          String   @id @default(cuid())
+  species     Species?
+  title       String
+  slug        String   @unique
+  category    String // "species" | "mil"
+  content     String
+  videoUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  quizzes Quiz[]
+
+  @@map("learn_articles")
+}
+
+model Quiz {
+  id         String @id @default(cuid())
+  articleId  String
+  article    LearnArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  question   String
+  options    Json // ["opsi A", "opsi B", ...]
+  answerIndex Int
+  pointsValue Int @default(10)
+
+  results QuizResult[]
+
+  @@map("quizzes")
+}
+
+model QuizResult {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  quizId    String
+  quiz      Quiz     @relation(fields: [quizId], references: [id])
+  isCorrect Boolean
+  pointsEarned Int
+  answeredAt DateTime @default(now())
+
+  @@unique([userId, quizId])
+  @@map("quiz_results")
+}
+
+// =========================================================
+// GAMIFICATION: MISSIONS & ACHIEVEMENTS
+// =========================================================
+
+model Mission {
+  id          String   @id @default(cuid())
+  title       String
+  description String
+  type        String // "DAILY" | "WEEKLY" | "MONTHLY"
+  pointsValue Int
+  createdAt   DateTime @default(now())
+
+  entries UserMission[]
+
+  @@map("missions")
+}
+
+model UserMission {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  missionId  String
+  mission    Mission  @relation(fields: [missionId], references: [id])
+  completedAt DateTime @default(now())
+
+  @@unique([userId, missionId, completedAt])
+  @@map("user_missions")
+}
+
+model Achievement {
+  id          String @id @default(cuid())
+  code        String @unique // "FIRST_SCAN", "FIRST_REPORT", "QUIZ_MASTER", ...
+  title       String
+  description String
+  icon        String?
+
+  users UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  achievementId String
+  achievement   Achievement @relation(fields: [achievementId], references: [id])
+  unlockedAt    DateTime    @default(now())
+
+  @@unique([userId, achievementId])
+  @@map("user_achievements")
+}
+
+// =========================================================
+// QR CODE MANAGEMENT (titik lokasi pantai)
+// =========================================================
+
+model QRLocation {
+  id        String   @id @default(cuid())
+  beachName String
+  latitude  Float
+  longitude Float
+  code      String   @unique // isi/slug QR
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@map("qr_locations")
+}
